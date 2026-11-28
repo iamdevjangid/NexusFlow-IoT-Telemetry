@@ -17,6 +17,7 @@ const { DeviceSimulator, DEVICE_PROFILES } = require('./simulator/deviceSimulato
 const { TelemetryExporter } = require('./engine/telemetryExporter');
 const { HostMetricsSensor } = require('./engine/hostMetricsSensor');
 const { GeofenceEngine } = require('./engine/geofenceEngine');
+const { PredictiveMaintenanceEngine } = require('./engine/predictiveMaintenance');
 
 const app = express();
 const server = http.createServer(app);
@@ -32,6 +33,24 @@ const dlq = new DeadLetterQueue();
 const circuitBreaker = new CircuitBreaker();
 const simulator = new DeviceSimulator();
 const geofenceEngine = new GeofenceEngine();
+const predEngine = new PredictiveMaintenanceEngine();
+
+// Register critical predictive degradation models
+predEngine.registerModel('turbofan_alpha', 'vibration_rms', {
+  criticalThreshold: 20.0,
+  warningThreshold: 15.0,
+  direction: 'ASCENDING'
+});
+predEngine.registerModel('turbofan_alpha', 'exhaust_temp', {
+  criticalThreshold: 900.0,
+  warningThreshold: 800.0,
+  direction: 'ASCENDING'
+});
+predEngine.registerModel('edge_gateway_host_pc', 'host_cpu_utilization', {
+  criticalThreshold: 95.0,
+  warningThreshold: 85.0,
+  direction: 'ASCENDING'
+});
 let isSimulatorActive = false;
 let simulatorEmittedCount = 0;
 
@@ -93,6 +112,7 @@ pipeline.on('telemetry', (event) => {
   exporter.incCounter('nexusflow_telemetry_ingested_total', { device_id: event.deviceId }, 1, 'Total telemetry events ingested');
   if (typeof event.value === 'number') {
     exporter.setGauge('nexusflow_sensor_latest_value', { device_id: event.deviceId, metric: event.metric }, event.value, 'Latest sensor metric value');
+    predEngine.recordSample(event.deviceId, event.metric, event.value, event.timestamp);
   }
 });
 
@@ -513,6 +533,22 @@ app.post('/api/geofences/evaluate', (req, res) => {
   const { deviceId, latitude, longitude } = req.body;
   const breaches = geofenceEngine.evaluatePosition(deviceId, latitude, longitude);
   res.json({ deviceId, breaches });
+});
+
+// Predictive Maintenance & Remaining Useful Life (RUL) Endpoints
+app.get('/api/predictive/rul/:deviceId/:metric', (req, res) => {
+  const { deviceId, metric } = req.params;
+  const prediction = predEngine.predictRUL(deviceId, metric);
+  res.json(prediction);
+});
+
+app.get('/api/predictive/summary', (req, res) => {
+  const summary = [
+    predEngine.predictRUL('turbofan_alpha', 'vibration_rms'),
+    predEngine.predictRUL('turbofan_alpha', 'exhaust_temp'),
+    predEngine.predictRUL('edge_gateway_host_pc', 'host_cpu_utilization')
+  ];
+  res.json({ predictions: summary });
 });
 
 const PORT = process.env.PORT || 4000;
