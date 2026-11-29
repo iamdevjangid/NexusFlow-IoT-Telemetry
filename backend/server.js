@@ -18,6 +18,7 @@ const { TelemetryExporter } = require('./engine/telemetryExporter');
 const { HostMetricsSensor } = require('./engine/hostMetricsSensor');
 const { GeofenceEngine } = require('./engine/geofenceEngine');
 const { PredictiveMaintenanceEngine } = require('./engine/predictiveMaintenance');
+const { PayloadIntegrityVerifier } = require('./engine/payloadIntegrityVerifier');
 
 const app = express();
 const server = http.createServer(app);
@@ -34,6 +35,7 @@ const circuitBreaker = new CircuitBreaker();
 const simulator = new DeviceSimulator();
 const geofenceEngine = new GeofenceEngine();
 const predEngine = new PredictiveMaintenanceEngine();
+const integrityVerifier = new PayloadIntegrityVerifier();
 
 // Register critical predictive degradation models
 predEngine.registerModel('turbofan_alpha', 'vibration_rms', {
@@ -549,6 +551,21 @@ app.get('/api/predictive/summary', (req, res) => {
     predEngine.predictRUL('edge_gateway_host_pc', 'host_cpu_utilization')
   ];
   res.json({ predictions: summary });
+});
+
+// Edge Security & HMAC Payload Cryptographic Integrity Endpoints
+app.post('/api/security/sign', (req, res) => {
+  try {
+    const signed = integrityVerifier.signPayload(req.body, req.query.keyId || 'default_key');
+    res.json({ success: true, signedPayload: signed });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/security/verify', (req, res) => {
+  const result = integrityVerifier.verify(req.body);
+  res.json(result);
 });
 
 const PORT = process.env.PORT || 4000;
