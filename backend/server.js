@@ -19,6 +19,7 @@ const { HostMetricsSensor } = require('./engine/hostMetricsSensor');
 const { GeofenceEngine } = require('./engine/geofenceEngine');
 const { PredictiveMaintenanceEngine } = require('./engine/predictiveMaintenance');
 const { PayloadIntegrityVerifier } = require('./engine/payloadIntegrityVerifier');
+const { DeltaCompressor } = require('./engine/deltaCompressor');
 
 const app = express();
 const server = http.createServer(app);
@@ -566,6 +567,31 @@ app.post('/api/security/sign', (req, res) => {
 app.post('/api/security/verify', (req, res) => {
   const result = integrityVerifier.verify(req.body);
   res.json(result);
+});
+
+// Edge Telemetry Compression Endpoints (Gorilla Delta-of-Delta)
+app.post('/api/compression/compress', (req, res) => {
+  const points = req.body.points || [];
+  const result = DeltaCompressor.compressSeries(points);
+  res.json(result);
+});
+
+app.post('/api/compression/decompress', (req, res) => {
+  const restored = DeltaCompressor.decompressSeries(req.body.encoded);
+  res.json({ count: restored.length, points: restored });
+});
+
+app.get('/api/compression/status', (req, res) => {
+  // Sample compression benchmark over recent buffer samples
+  const samples = pipeline.buffer.getAllSamples ? pipeline.buffer.getAllSamples(60000) : [];
+  const points = samples.map(s => ({ timestamp: s.timestamp, value: s.value }));
+  const stats = DeltaCompressor.compressSeries(points.slice(0, 100));
+  res.json({
+    algorithm: 'Gorilla Delta-of-Delta + Float XOR',
+    activeCompressionRatio: stats.ratio,
+    bandwidthSavingsPct: `${stats.savingsPct || 0}%`,
+    sampleCount: points.length
+  });
 });
 
 const PORT = process.env.PORT || 4000;

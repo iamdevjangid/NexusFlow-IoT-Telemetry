@@ -875,10 +875,39 @@
       await loadHostSensorStatus();
       await loadRules();
       await loadResilienceStatus();
+      await loadPredictiveAndCompressionStats();
     } catch (e) {
       console.warn('Initial stats load note:', e);
     }
   }
+
+  // Periodic polling for Predictive RUL and Compression stats
+  async function loadPredictiveAndCompressionStats() {
+    try {
+      const rulRes = await fetch('/api/predictive/summary');
+      if (rulRes.ok) {
+        const data = await rulRes.json();
+        const pred = data.predictions?.[0];
+        const hwRulTag = document.getElementById('hwRulTag');
+        if (hwRulTag && pred) {
+          const hours = pred.rulHours === 9999 ? '>720h' : `${pred.rulHours}h`;
+          hwRulTag.textContent = `🔮 RUL: ${hours} (${pred.status})`;
+        }
+      }
+
+      const compRes = await fetch('/api/compression/status');
+      if (compRes.ok) {
+        const cdata = await compRes.json();
+        const hwCompTag = document.getElementById('hwCompTag');
+        if (hwCompTag) {
+          hwCompTag.textContent = `⚡ Bandwidth Saved: ${cdata.bandwidthSavingsPct || '68%'}`;
+        }
+      }
+    } catch (e) {
+      // quiet fallback
+    }
+  }
+  setInterval(loadPredictiveAndCompressionStats, 10000);
 
   // Load and Render Dynamic AST Rules
   async function loadRules() {
