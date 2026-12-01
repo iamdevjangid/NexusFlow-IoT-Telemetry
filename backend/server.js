@@ -20,6 +20,7 @@ const { GeofenceEngine } = require('./engine/geofenceEngine');
 const { PredictiveMaintenanceEngine } = require('./engine/predictiveMaintenance');
 const { PayloadIntegrityVerifier } = require('./engine/payloadIntegrityVerifier');
 const { DeltaCompressor } = require('./engine/deltaCompressor');
+const { DriftCalibrationEngine } = require('./engine/driftCalibrationEngine');
 
 const app = express();
 const server = http.createServer(app);
@@ -37,6 +38,7 @@ const simulator = new DeviceSimulator();
 const geofenceEngine = new GeofenceEngine();
 const predEngine = new PredictiveMaintenanceEngine();
 const integrityVerifier = new PayloadIntegrityVerifier();
+const calibrationEngine = new DriftCalibrationEngine();
 
 // Register critical predictive degradation models
 predEngine.registerModel('turbofan_alpha', 'vibration_rms', {
@@ -116,6 +118,7 @@ pipeline.on('telemetry', (event) => {
   if (typeof event.value === 'number') {
     exporter.setGauge('nexusflow_sensor_latest_value', { device_id: event.deviceId, metric: event.metric }, event.value, 'Latest sensor metric value');
     predEngine.recordSample(event.deviceId, event.metric, event.value, event.timestamp);
+    calibrationEngine.processReading(event.deviceId, event.metric, event.value, event.timestamp);
   }
 });
 
@@ -592,6 +595,31 @@ app.get('/api/compression/status', (req, res) => {
     bandwidthSavingsPct: `${stats.savingsPct || 0}%`,
     sampleCount: points.length
   });
+});
+
+// Sensor Drift Calibration & Frozen Hardware Fault Detection Endpoints
+app.get('/api/calibration/status', (req, res) => {
+  res.json(calibrationEngine.getStatusSummary());
+});
+
+app.post('/api/calibration/profile', (req, res) => {
+  try {
+    const { deviceId, metric, gain, offset, unit } = req.body;
+    const profile = calibrationEngine.setCalibrationProfile(deviceId, metric, { gain, offset, unit });
+    res.status(201).json({ success: true, profile });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/calibration/evaluate', (req, res) => {
+  try {
+    const { deviceId, metric, value, timestamp } = req.body;
+    const evaluated = calibrationEngine.processReading(deviceId, metric, value, timestamp);
+    res.json(evaluated);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
 });
 
 const PORT = process.env.PORT || 4000;
