@@ -21,6 +21,7 @@ const { PredictiveMaintenanceEngine } = require('./engine/predictiveMaintenance'
 const { PayloadIntegrityVerifier } = require('./engine/payloadIntegrityVerifier');
 const { DeltaCompressor } = require('./engine/deltaCompressor');
 const { DriftCalibrationEngine } = require('./engine/driftCalibrationEngine');
+const { IncidentCorrelator } = require('./engine/incidentCorrelator');
 
 const app = express();
 const server = http.createServer(app);
@@ -39,6 +40,12 @@ const geofenceEngine = new GeofenceEngine();
 const predEngine = new PredictiveMaintenanceEngine();
 const integrityVerifier = new PayloadIntegrityVerifier();
 const calibrationEngine = new DriftCalibrationEngine();
+const incidentCorrelator = new IncidentCorrelator();
+
+// Map host gateway dependency topology for root-cause alert correlation
+incidentCorrelator.addDependency('edge_gateway_host_pc', 'turbofan_alpha');
+incidentCorrelator.addDependency('edge_gateway_host_pc', 'inverter_beta');
+incidentCorrelator.addDependency('edge_gateway_host_pc', 'cold_storage_gamma');
 
 // Register critical predictive degradation models
 predEngine.registerModel('turbofan_alpha', 'vibration_rms', {
@@ -124,6 +131,7 @@ pipeline.on('telemetry', (event) => {
 
 pipeline.on('alert', (alert) => {
   exporter.incCounter('nexusflow_alerts_triggered_total', { severity: alert.severity, rule_id: alert.ruleId }, 1, 'Total alerts triggered');
+  incidentCorrelator.ingestAlert(alert);
 });
 
 const wss = new WebSocketServer({ server });
@@ -620,6 +628,17 @@ app.post('/api/calibration/evaluate', (req, res) => {
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
+});
+
+// Multi-Asset Root-Cause Incident Correlation Endpoints
+app.get('/api/incidents/correlated', (req, res) => {
+  const limit = parseInt(req.query.limit, 10) || 20;
+  res.json({ incidents: incidentCorrelator.getCorrelatedIncidents(limit) });
+});
+
+app.post('/api/incidents/analyze', (req, res) => {
+  const cluster = incidentCorrelator.ingestAlert(req.body);
+  res.json({ success: true, cluster });
 });
 
 const PORT = process.env.PORT || 4000;
