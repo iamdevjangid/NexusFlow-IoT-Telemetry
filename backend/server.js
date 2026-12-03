@@ -22,6 +22,7 @@ const { PayloadIntegrityVerifier } = require('./engine/payloadIntegrityVerifier'
 const { DeltaCompressor } = require('./engine/deltaCompressor');
 const { DriftCalibrationEngine } = require('./engine/driftCalibrationEngine');
 const { IncidentCorrelator } = require('./engine/incidentCorrelator');
+const { MaintenanceScheduler } = require('./engine/maintenanceScheduler');
 
 const app = express();
 const server = http.createServer(app);
@@ -41,6 +42,7 @@ const predEngine = new PredictiveMaintenanceEngine();
 const integrityVerifier = new PayloadIntegrityVerifier();
 const calibrationEngine = new DriftCalibrationEngine();
 const incidentCorrelator = new IncidentCorrelator();
+const maintenanceScheduler = new MaintenanceScheduler();
 
 // Map host gateway dependency topology for root-cause alert correlation
 incidentCorrelator.addDependency('edge_gateway_host_pc', 'turbofan_alpha');
@@ -131,7 +133,10 @@ pipeline.on('telemetry', (event) => {
 
 pipeline.on('alert', (alert) => {
   exporter.incCounter('nexusflow_alerts_triggered_total', { severity: alert.severity, rule_id: alert.ruleId }, 1, 'Total alerts triggered');
-  incidentCorrelator.ingestAlert(alert);
+  const suppression = maintenanceScheduler.evaluateSuppression(alert);
+  if (!suppression.suppressed) {
+    incidentCorrelator.ingestAlert(alert);
+  }
 });
 
 const wss = new WebSocketServer({ server });
@@ -639,6 +644,31 @@ app.get('/api/incidents/correlated', (req, res) => {
 app.post('/api/incidents/analyze', (req, res) => {
   const cluster = incidentCorrelator.ingestAlert(req.body);
   res.json({ success: true, cluster });
+});
+
+// Maintenance Window & Alert Suppression Endpoints
+app.get('/api/maintenance/windows', (req, res) => {
+  res.json({
+    activeWindows: maintenanceScheduler.getActiveWindows(),
+    suppressedAudit: maintenanceScheduler.getSuppressedAudit()
+  });
+});
+
+app.post('/api/maintenance/schedule', (req, res) => {
+  try {
+    const win = maintenanceScheduler.scheduleWindow(req.body);
+    res.status(201).json({ success: true, window: win });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete('/api/maintenance/cancel/:id', (req, res) => {
+  const cancelled = maintenanceScheduler.cancelWindow(req.params.id);
+  if (!cancelled) {
+    return res.status(404).json({ error: `Maintenance window ${req.params.id} not found` });
+  }
+  res.json({ success: true, cancelledId: req.params.id });
 });
 
 const PORT = process.env.PORT || 4000;
