@@ -671,6 +671,25 @@ app.delete('/api/maintenance/cancel/:id', (req, res) => {
   res.json({ success: true, cancelledId: req.params.id });
 });
 
+// Unified Executive System Report Endpoint
+app.get('/api/system/report', (req, res) => {
+  res.json({
+    service: 'NexusFlow IoT Telemetry & Rule Engine',
+    referenceNo: 'ITS/WEB/1793',
+    generatedAt: new Date().toISOString(),
+    pipelineStats: pipeline.getStats(),
+    activeDevicesCount: pipeline.getDevices().length,
+    registeredRulesCount: pipeline.getRules().length,
+    resilience: {
+      circuitBreaker: circuitBreaker.getStatus(),
+      deadLetterQueue: dlq.getMetrics()
+    },
+    calibration: calibrationEngine.getStatusSummary(),
+    correlatedIncidentsCount: incidentCorrelator.getCorrelatedIncidents().length,
+    activeMaintenanceWindows: maintenanceScheduler.getActiveWindows().length
+  });
+});
+
 const PORT = process.env.PORT || 4000;
 if (process.env.NODE_ENV !== 'test') {
   server.listen(PORT, () => {
