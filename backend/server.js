@@ -23,6 +23,7 @@ const { DeltaCompressor } = require('./engine/deltaCompressor');
 const { DriftCalibrationEngine } = require('./engine/driftCalibrationEngine');
 const { IncidentCorrelator } = require('./engine/incidentCorrelator');
 const { MaintenanceScheduler } = require('./engine/maintenanceScheduler');
+const { AuditTrailLogger } = require('./engine/auditTrailLogger');
 
 const app = express();
 const server = http.createServer(app);
@@ -43,6 +44,8 @@ const integrityVerifier = new PayloadIntegrityVerifier();
 const calibrationEngine = new DriftCalibrationEngine();
 const incidentCorrelator = new IncidentCorrelator();
 const maintenanceScheduler = new MaintenanceScheduler();
+const auditTrail = new AuditTrailLogger();
+auditTrail.record('ENGINE_INITIALIZED', 'system', { port: process.env.PORT || 4000 });
 
 // Map host gateway dependency topology for root-cause alert correlation
 incidentCorrelator.addDependency('edge_gateway_host_pc', 'turbofan_alpha');
@@ -136,6 +139,7 @@ pipeline.on('alert', (alert) => {
   const suppression = maintenanceScheduler.evaluateSuppression(alert);
   if (!suppression.suppressed) {
     incidentCorrelator.ingestAlert(alert);
+    auditTrail.record('ALERT_TRIGGERED', alert.deviceId, { ruleId: alert.ruleId, severity: alert.severity });
   }
 });
 
@@ -686,8 +690,23 @@ app.get('/api/system/report', (req, res) => {
     },
     calibration: calibrationEngine.getStatusSummary(),
     correlatedIncidentsCount: incidentCorrelator.getCorrelatedIncidents().length,
-    activeMaintenanceWindows: maintenanceScheduler.getActiveWindows().length
+    activeMaintenanceWindows: maintenanceScheduler.getActiveWindows().length,
+    auditLedger: auditTrail.verifyChainIntegrity()
   });
+});
+
+// Tamper-Evident Operational Audit Trail Endpoints
+app.get('/api/audit/trail', (req, res) => {
+  const limit = parseInt(req.query.limit, 10) || 50;
+  const action = req.query.action || null;
+  res.json({
+    integrity: auditTrail.verifyChainIntegrity(),
+    entries: auditTrail.getTrail(limit, action)
+  });
+});
+
+app.get('/api/audit/verify', (req, res) => {
+  res.json(auditTrail.verifyChainIntegrity());
 });
 
 const PORT = process.env.PORT || 4000;
