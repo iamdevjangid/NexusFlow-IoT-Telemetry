@@ -24,6 +24,7 @@ const { DriftCalibrationEngine } = require('./engine/driftCalibrationEngine');
 const { IncidentCorrelator } = require('./engine/incidentCorrelator');
 const { MaintenanceScheduler } = require('./engine/maintenanceScheduler');
 const { AuditTrailLogger } = require('./engine/auditTrailLogger');
+const { SlaTracker } = require('./engine/slaTracker');
 
 const app = express();
 const server = http.createServer(app);
@@ -31,6 +32,16 @@ const server = http.createServer(app);
 app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, '../frontend')));
+
+const slaTracker = new SlaTracker();
+app.use((req, res, next) => {
+  const startHr = process.hrtime.bigint();
+  res.on('finish', () => {
+    const durationMs = Number(process.hrtime.bigint() - startHr) / 1e6;
+    slaTracker.recordLatency(durationMs, res.statusCode < 500);
+  });
+  next();
+});
 
 const pipeline = new TelemetryPipeline();
 const exporter = new MetricExporter();
@@ -691,8 +702,14 @@ app.get('/api/system/report', (req, res) => {
     calibration: calibrationEngine.getStatusSummary(),
     correlatedIncidentsCount: incidentCorrelator.getCorrelatedIncidents().length,
     activeMaintenanceWindows: maintenanceScheduler.getActiveWindows().length,
-    auditLedger: auditTrail.verifyChainIntegrity()
+    auditLedger: auditTrail.verifyChainIntegrity(),
+    sla: slaTracker.getSlaReport()
   });
+});
+
+// SLA Availability & Percentile Latency Endpoints
+app.get('/api/sla/report', (req, res) => {
+  res.json(slaTracker.getSlaReport());
 });
 
 // Tamper-Evident Operational Audit Trail Endpoints
