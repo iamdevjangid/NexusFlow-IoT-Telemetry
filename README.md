@@ -1,64 +1,74 @@
 # NexusFlow: Visual IoT Telemetry & Rule Engine
 
-A real-time telemetry processing, AST rule evaluation, and notification platform for connected IoT devices.
+> **Infotact Solutions Internship Project (`Ref: ITS/WEB/1793`)** — Real-time industrial IoT telemetry ingestion, signal conditioning, AST rule evaluation, Chaos Injection Studio, and live OS hardware observability platform.
 
-## Features
-- **High-throughput Ring Buffer**: In-memory sliding-window buffer with statistical aggregations (mean, standard deviation, min/max, rate-of-change).
-- **AST Rule Evaluator**: Declarative threshold, composite boolean (`AND`/`OR`), and sliding-window aggregation rules with hysteresis deadband recovery.
-- **Multi-channel Alert Dispatcher**: Multi-destination notification routing with exponential backoff retries, rate limiting, and deduplication.
-- **End-to-End Pipeline**: Ingestion pipeline tracking device registry state, heartbeats, and active metric feeds.
-- **Prometheus / OpenMetrics Exporter**: Native `/metrics` exposition of counters and gauges for enterprise observability.
-- **IoT Fleet Device Simulator**: Configurable synthetic time-series generator with Gaussian jitter and anomaly injection across turbofan, solar inverter, and cold-chain asset profiles.
-- **Historical Event Replay Engine**: Post-mortem telemetry replayer with variable speed multipliers (1x–100x), pause/resume, and chronological seeking for offline AST rule validation.
-- **Statistical Anomaly Detector**: Real-time Welford online variance and dynamic Z-score / MAD outlier detection.
-- **Dead-Letter Queue (DLQ)**: Quarantines malformed or out-of-bounds telemetry payloads with operator retry capabilities.
-- **LTTB Downsampler & Decimation Engine**: Preserves critical peaks, envelope geometry, and transient anomalies while reducing time-series density via Largest-Triangle-Three-Buckets and Min-Max decimation.
-- **Adaptive Ingestion Circuit Breaker**: Finite-state machine (`CLOSED`, `OPEN`, `HALF_OPEN`) with canary probing and backpressure shed to protect downstream storage against load spikes.
-- **Geospatial Geofencing Engine**: Circular (Haversine) and arbitrary polygon (Ray-casting) boundary monitors with containment transition tracking (ENTER, EXIT).
-- **Real-time WebSocket Streaming**: Live broadcast of telemetry updates and critical threshold alerts to dashboard clients.
+---
 
-## Architecture
-- `backend/engine/telemetryBuffer.js`: In-memory sliding-window ring buffer and aggregation functions.
-- `backend/engine/ruleEvaluator.js`: Declarative AST rule evaluator with stateful hysteresis damping.
-- `backend/engine/alertDispatcher.js`: Notification dispatcher with exponential backoff and rate limiting.
-- `backend/engine/telemetryPipeline.js`: Coordinates streaming ingest, device registry, and alert triggers.
-- `backend/engine/metricExporter.js`: OpenMetrics and Prometheus text exposition serializer.
-- `backend/engine/anomalyDetector.js`: Statistical online Welford variance and Z-Score outlier detector.
-- `backend/engine/circuitBreaker.js`: Ingestion backpressure regulator with CLOSED/OPEN/HALF_OPEN canary states.
-- `backend/engine/geofenceEngine.js`: Geospatial boundary engine with Haversine distance and polygon ray-casting.
-- `backend/engine/downsampler.js`: Largest-Triangle-Three-Buckets (LTTB) and Min-Max time-series decimation.
-- `backend/engine/deadLetterQueue.js`: Ingestion packet quarantine, metrics, and retry dispatcher.
-- `backend/engine/eventReplay.js`: Historical time-series replay engine with speed controls and seek capabilities.
-- `backend/simulator/deviceSimulator.js`: Synthetic fleet time-series generator with Gaussian jitter & anomaly injection.
-- `backend/server.js`: Express REST API and WebSocket broadcast server.
-- `tests/`: Automated unit and integration test suite (`node --test`).
+## Core Capabilities
+- **Physical Host Hardware Edge Sensor (`edge_gateway_host_pc`)**: Live OS kernel CPU core tick deltas, system RAM usage, per-core load bars (`C0–C3`), and Node.js RSS memory telemetry alongside multi-domain industrial physics streams (`turbofan_alpha`, `inverter_beta`, `cold_storage_gamma`).
+- **60 FPS Telemetry Waveform Studio**: Quadratic Bezier spline interpolation, interactive crosshair HUD, 1D Kalman Filter denoised overlays, and synchronized Pause/Resume controls.
+- **Fault Injection & Chaos Studio**: Always-visible 8-button chaos dock supporting host CPU/RAM saturation, turbofan vibration hazards, turbine EGT thermal spikes, cryogenic thaw breaches, grid frequency deviations, and stream replay/plagiarism tests.
+- **AST Rule Evaluator (`ruleEvaluator.js`)**: Declarative threshold, composite boolean (`AND`/`OR`/`NOT`), and sliding-window aggregation rules (`avg`, `min`, `max`, `stddev`, `rate_of_change`) with hysteresis deadband damping and `ALERT -> RECOVERY` lifecycles.
+- **Predictive Analytics & Correlation**:
+  - **Predictive Maintenance (`predictiveMaintenance.js`)**: Ordinary Least Squares drift regression & Remaining Useful Life (`RUL`) forecasting.
+  - **Incident Correlator (`incidentCorrelator.js`)**: Sliding-window alert clustering, noise suppression, and upstream root-cause promotion.
+  - **Composite Health Score (`healthScoreEngine.js`)**: Normalized `0–100` device and fleet health index.
+- **Signal Processing & Compression**:
+  - **1D Discrete Kalman Filter & EMA (`noiseFilter.js`)**
+  - **Welford $O(1)$ Variance, Z-Score & MAD Anomaly Detector (`anomalyDetector.js`)**
+  - **LTTB & Min-Max Downsampler (`downsampler.js`)**
+  - **Gorilla Delta-of-Delta Stream Compressor (`deltaCompressor.js`)**
+- **Resilience, Security & Compliance**:
+  - **Adaptive Circuit Breaker (`CLOSED`/`OPEN`/`HALF_OPEN`)** & **Dead-Letter Queue (DLQ)**
+  - **HMAC-SHA256 Payload Integrity Verifier** with nonce anti-replay cache
+  - **Affine Sensor Drift Calibration & Stuck-Sensor Detector**
+  - **Maintenance Window Alert Suppression Scheduler**
+  - **Tamper-Evident SHA-256 Hash-Chained Audit Ledger**
+  - **SLA Availability & `p50`/`p95`/`p99` Latency Tracker**
+  - **Built-in Anti-Plagiarism & ISO 9001:2015 Originality Audit Certificate**
 
-## REST API Summary
+---
+
+## Project Structure
+- `backend/engine/`: Core modular engines (`telemetryPipeline.js`, `ruleEvaluator.js`, `hostMetricsSensor.js`, `anomalyDetector.js`, `noiseFilter.js`, `downsampler.js`, `circuitBreaker.js`, `deadLetterQueue.js`, `eventReplay.js`, `geofenceEngine.js`, `predictiveMaintenance.js`, `payloadIntegrityVerifier.js`, `deltaCompressor.js`, `driftCalibrationEngine.js`, `incidentCorrelator.js`, `maintenanceScheduler.js`, `auditTrailLogger.js`, `slaTracker.js`, `healthScoreEngine.js`, `metricExporter.js`).
+- `backend/simulator/`: Multi-asset bounded industrial physics fleet generator (`deviceSimulator.js`).
+- `frontend/`: 60 FPS cyber-industrial cockpit UI (`index.html`, `style.css`, `app.js`).
+- `docs/`: Architecture, mathematical specification (`TELEMETRY_SPECIFICATION.md`), Project Report (`PROJECT_REPORT.md`), Presentation Deck (`PRESENTATION_DECK.md`), and Compliance Audit Report (`COMPLIANCE_AUDIT_REPORT.md`).
+- `tests/`: Comprehensive automated test suite (`node --test tests/*.test.js`).
+
+---
+
+## Key REST & Observability Endpoints
+
 | Method | Endpoint | Description |
 |---|---|---|
+| `GET` | `/health` | Engine liveness check |
 | `POST` | `/api/telemetry` | Ingest single reading or batch telemetry array |
-| `GET` | `/api/devices` | List registered IoT devices and active metrics |
-| `GET` | `/api/devices/:id` | Get latest telemetry state snapshot for a device |
-| `GET` | `/api/devices/:id/metrics/:metric` | Query windowed time-series samples |
-| `GET` | `/api/devices/:id/metrics/:metric/downsampled` | Decimated time-series query (LTTB, Min-Max, Aggregate) |
-| `GET` | `/api/rules` | List active evaluator rules |
-| `POST` | `/api/rules` | Register a new declarative rule |
-| `GET` | `/api/alerts/history` | Audit log of dispatched alerts |
-| `GET` | `/api/metrics/summary` | Pipeline uptime, ingestion count, and alert statistics |
-| `GET` | `/metrics` | Prometheus / OpenMetrics text exposition format |
-| `POST` | `/api/replay/start` | Start historical telemetry playback through pipeline |
-| `GET` | `/api/replay/status` | Current replay progress and cursor offset |
-| `POST` | `/api/replay/pause` | Pause active replay execution |
-| `POST` | `/api/replay/resume` | Resume paused replay execution |
-| `POST` | `/api/replay/stop` | Stop replay and reset cursor |
-| `GET` | `/api/dlq` | List quarantined payloads and failure breakdown |
-| `POST` | `/api/dlq/:id/retry` | Re-submit quarantined packet to ingestion pipeline |
-| `DELETE` | `/api/dlq` | Purge quarantined queue items |
-| `GET` | `/api/circuit-breaker/status` | Current circuit breaker state, trips, and failure count |
-| `POST` | `/api/circuit-breaker/reset` | Manually reset circuit breaker to CLOSED |
-| `POST` | `/api/circuit-breaker/trip` | Manually trip circuit breaker to OPEN |
+| `GET` | `/api/devices` | List registered IoT & host devices |
+| `GET` | `/api/rules` / `POST` / `DELETE` | Manage declarative AST evaluation policies |
+| `POST` | `/api/simulator/start` / `stop` | Synchronized start/pause across host & simulator feeds |
+| `POST` | `/api/simulator/inject-anomaly` | Trigger real-time threshold breaches |
+| `POST` | `/api/simulator/inject-plagiarism` | Simulate duplicate frame replay/plagiarism event |
+| `GET` | `/api/compliance/plagiarism-audit` | Originality verification & ISO 9001:2015 JSON certificate |
+| `GET` | `/api/predictive/summary` | RUL regression forecasts across critical assets |
+| `GET` | `/api/incidents/correlated` | Clustered root-cause incident summaries |
+| `GET` | `/api/calibration/status` | Active affine calibration profiles & stuck-sensor faults |
+| `GET` | `/api/maintenance/windows` | Scheduled downtime windows & suppression audit |
+| `GET` | `/api/audit/trail` / `/api/audit/verify` | Hash-chained operational audit ledger & verification |
+| `GET` | `/api/sla/report` | Real-time `p50`/`p95`/`p99` latencies & SLO error budget |
+| `GET` | `/api/system/health-index` | Composite `0–100` device and fleet health index |
+| `GET` | `/api/system/report` | Consolidated executive diagnostics summary |
+| `GET` | `/metrics` | Prometheus OpenMetrics text exposition |
 
-## Running Tests
+---
+
+## Quick Start & Testing
+
 ```bash
-node --test tests/*.test.js
+# Install dependencies & start server on http://localhost:4000
+npm install
+npm start
+
+# Run automated unit & integration test suite
+npm test
 ```

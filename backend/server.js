@@ -25,6 +25,7 @@ const { IncidentCorrelator } = require('./engine/incidentCorrelator');
 const { MaintenanceScheduler } = require('./engine/maintenanceScheduler');
 const { AuditTrailLogger } = require('./engine/auditTrailLogger');
 const { SlaTracker } = require('./engine/slaTracker');
+const { HealthScoreEngine } = require('./engine/healthScoreEngine');
 
 const app = express();
 const server = http.createServer(app);
@@ -56,6 +57,7 @@ const calibrationEngine = new DriftCalibrationEngine();
 const incidentCorrelator = new IncidentCorrelator();
 const maintenanceScheduler = new MaintenanceScheduler();
 const auditTrail = new AuditTrailLogger();
+const healthScoreEngine = new HealthScoreEngine();
 auditTrail.record('ENGINE_INITIALIZED', 'system', { port: process.env.PORT || 4000 });
 
 // Map host gateway dependency topology for root-cause alert correlation
@@ -151,6 +153,13 @@ pipeline.on('alert', (alert) => {
   if (!suppression.suppressed) {
     incidentCorrelator.ingestAlert(alert);
     auditTrail.record('ALERT_TRIGGERED', alert.deviceId, { ruleId: alert.ruleId, severity: alert.severity });
+    healthScoreEngine.recordAlertPenalty(alert.deviceId, alert.severity);
+  }
+});
+
+pipeline.on('recovery', (event) => {
+  if (event && event.deviceId) {
+    healthScoreEngine.recordRecovery(event.deviceId);
   }
 });
 
@@ -703,8 +712,24 @@ app.get('/api/system/report', (req, res) => {
     correlatedIncidentsCount: incidentCorrelator.getCorrelatedIncidents().length,
     activeMaintenanceWindows: maintenanceScheduler.getActiveWindows().length,
     auditLedger: auditTrail.verifyChainIntegrity(),
-    sla: slaTracker.getSlaReport()
+    sla: slaTracker.getSlaReport(),
+    fleetHealth: healthScoreEngine.computeFleetHealth({
+      deviceIds: pipeline.getDevices().map((d) => d.deviceId),
+      circuitBreakerState: circuitBreaker.getStatus().state,
+      sloStatus: slaTracker.getSlaReport().sloStatus
+    })
   });
+});
+
+// Composite Asset & Fleet Health Score Index Endpoint
+app.get('/api/system/health-index', (req, res) => {
+  res.json(
+    healthScoreEngine.computeFleetHealth({
+      deviceIds: pipeline.getDevices().map((d) => d.deviceId),
+      circuitBreakerState: circuitBreaker.getStatus().state,
+      sloStatus: slaTracker.getSlaReport().sloStatus
+    })
+  );
 });
 
 // SLA Availability & Percentile Latency Endpoints
