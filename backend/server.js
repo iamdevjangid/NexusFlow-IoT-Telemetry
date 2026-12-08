@@ -26,6 +26,7 @@ const { MaintenanceScheduler } = require('./engine/maintenanceScheduler');
 const { AuditTrailLogger } = require('./engine/auditTrailLogger');
 const { SlaTracker } = require('./engine/slaTracker');
 const { HealthScoreEngine } = require('./engine/healthScoreEngine');
+const { ThresholdAdvisor } = require('./engine/thresholdAdvisor');
 
 const app = express();
 const server = http.createServer(app);
@@ -58,6 +59,7 @@ const incidentCorrelator = new IncidentCorrelator();
 const maintenanceScheduler = new MaintenanceScheduler();
 const auditTrail = new AuditTrailLogger();
 const healthScoreEngine = new HealthScoreEngine();
+const thresholdAdvisor = new ThresholdAdvisor();
 auditTrail.record('ENGINE_INITIALIZED', 'system', { port: process.env.PORT || 4000 });
 
 // Map host gateway dependency topology for root-cause alert correlation
@@ -144,6 +146,7 @@ pipeline.on('telemetry', (event) => {
     exporter.setGauge('nexusflow_sensor_latest_value', { device_id: event.deviceId, metric: event.metric }, event.value, 'Latest sensor metric value');
     predEngine.recordSample(event.deviceId, event.metric, event.value, event.timestamp);
     calibrationEngine.processReading(event.deviceId, event.metric, event.value, event.timestamp);
+    thresholdAdvisor.recordSample(event.deviceId, event.metric, event.value);
   }
 });
 
@@ -749,6 +752,16 @@ app.get('/api/audit/trail', (req, res) => {
 
 app.get('/api/audit/verify', (req, res) => {
   res.json(auditTrail.verifyChainIntegrity());
+});
+
+// Dynamic Baseline & Adaptive AST Rule Threshold Recommendations
+app.get('/api/rules/recommendations', (req, res) => {
+  res.json({ recommendations: thresholdAdvisor.getAllRecommendations() });
+});
+
+app.get('/api/rules/recommend/:deviceId/:metric', (req, res) => {
+  const { deviceId, metric } = req.params;
+  res.json(thresholdAdvisor.recommendThresholds(deviceId, metric));
 });
 
 const PORT = process.env.PORT || 4000;
