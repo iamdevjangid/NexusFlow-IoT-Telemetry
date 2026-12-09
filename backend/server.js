@@ -27,6 +27,7 @@ const { AuditTrailLogger } = require('./engine/auditTrailLogger');
 const { SlaTracker } = require('./engine/slaTracker');
 const { HealthScoreEngine } = require('./engine/healthScoreEngine');
 const { ThresholdAdvisor } = require('./engine/thresholdAdvisor');
+const { WebhookDispatcher } = require('./engine/webhookDispatcher');
 
 const app = express();
 const server = http.createServer(app);
@@ -60,6 +61,7 @@ const maintenanceScheduler = new MaintenanceScheduler();
 const auditTrail = new AuditTrailLogger();
 const healthScoreEngine = new HealthScoreEngine();
 const thresholdAdvisor = new ThresholdAdvisor();
+const webhookDispatcher = new WebhookDispatcher();
 auditTrail.record('ENGINE_INITIALIZED', 'system', { port: process.env.PORT || 4000 });
 
 // Map host gateway dependency topology for root-cause alert correlation
@@ -157,6 +159,7 @@ pipeline.on('alert', (alert) => {
     incidentCorrelator.ingestAlert(alert);
     auditTrail.record('ALERT_TRIGGERED', alert.deviceId, { ruleId: alert.ruleId, severity: alert.severity });
     healthScoreEngine.recordAlertPenalty(alert.deviceId, alert.severity);
+    webhookDispatcher.dispatchAlert(alert).catch(() => {});
   }
 });
 
@@ -762,6 +765,34 @@ app.get('/api/rules/recommendations', (req, res) => {
 app.get('/api/rules/recommend/:deviceId/:metric', (req, res) => {
   const { deviceId, metric } = req.params;
   res.json(thresholdAdvisor.recommendThresholds(deviceId, metric));
+});
+
+// Signed Outbound Webhook Alert Escalation Endpoints
+app.get('/api/webhooks', (req, res) => {
+  res.json({ webhooks: webhookDispatcher.listWebhooks() });
+});
+
+app.post('/api/webhooks/register', (req, res) => {
+  try {
+    const sub = webhookDispatcher.registerWebhook(req.body);
+    auditTrail.record('WEBHOOK_REGISTERED', 'operator', { id: sub.id, minSeverity: sub.minSeverity });
+    res.status(201).json({ success: true, webhook: sub });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete('/api/webhooks/:id', (req, res) => {
+  const removed = webhookDispatcher.unregisterWebhook(req.params.id);
+  if (!removed) {
+    return res.status(404).json({ error: `Webhook ${req.params.id} not found` });
+  }
+  res.json({ success: true, removedId: req.params.id });
+});
+
+app.get('/api/webhooks/deliveries', (req, res) => {
+  const limit = parseInt(req.query.limit, 10) || 50;
+  res.json({ deliveries: webhookDispatcher.getDeliveryHistory(limit) });
 });
 
 const PORT = process.env.PORT || 4000;
