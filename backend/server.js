@@ -28,6 +28,7 @@ const { SlaTracker } = require('./engine/slaTracker');
 const { HealthScoreEngine } = require('./engine/healthScoreEngine');
 const { ThresholdAdvisor } = require('./engine/thresholdAdvisor');
 const { WebhookDispatcher } = require('./engine/webhookDispatcher');
+const { DiagnosticsExporter } = require('./engine/diagnosticsExporter');
 
 const app = express();
 const server = http.createServer(app);
@@ -793,6 +794,21 @@ app.delete('/api/webhooks/:id', (req, res) => {
 app.get('/api/webhooks/deliveries', (req, res) => {
   const limit = parseInt(req.query.limit, 10) || 50;
   res.json({ deliveries: webhookDispatcher.getDeliveryHistory(limit) });
+});
+
+// Unified Diagnostics Bundle Export Endpoint
+app.get('/api/system/diagnostics-bundle', (req, res) => {
+  const bundle = DiagnosticsExporter.buildBundle({
+    pipeline,
+    circuitBreaker,
+    dlq,
+    slaTracker,
+    auditTrail,
+    healthScoreEngine,
+    thresholdAdvisor,
+    webhookDispatcher
+  });
+  res.json(bundle);
 });
 
 const PORT = process.env.PORT || 4000;
