@@ -29,6 +29,7 @@ const { HealthScoreEngine } = require('./engine/healthScoreEngine');
 const { ThresholdAdvisor } = require('./engine/thresholdAdvisor');
 const { WebhookDispatcher } = require('./engine/webhookDispatcher');
 const { DiagnosticsExporter } = require('./engine/diagnosticsExporter');
+const { RetentionPolicyManager } = require('./engine/retentionPolicyManager');
 
 const app = express();
 const server = http.createServer(app);
@@ -63,6 +64,7 @@ const auditTrail = new AuditTrailLogger();
 const healthScoreEngine = new HealthScoreEngine();
 const thresholdAdvisor = new ThresholdAdvisor();
 const webhookDispatcher = new WebhookDispatcher();
+const retentionManager = new RetentionPolicyManager();
 auditTrail.record('ENGINE_INITIALIZED', 'system', { port: process.env.PORT || 4000 });
 
 // Map host gateway dependency topology for root-cause alert correlation
@@ -809,6 +811,33 @@ app.get('/api/system/diagnostics-bundle', (req, res) => {
     webhookDispatcher
   });
   res.json(bundle);
+});
+
+// Time-Series Retention & Archival Policy Endpoints
+app.get('/api/retention/policies', (req, res) => {
+  res.json(retentionManager.getStatus());
+});
+
+app.post('/api/retention/policies', (req, res) => {
+  try {
+    const { metric, hotTtlMs, rollupBucketMs, archiveExpired } = req.body;
+    const policy = retentionManager.setPolicy(metric, { hotTtlMs, rollupBucketMs, archiveExpired });
+    auditTrail.record('RETENTION_POLICY_UPDATED', 'operator', { metric, hotTtlMs });
+    res.status(201).json({ success: true, policy });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/retention/sweep', (req, res) => {
+  const samples = pipeline.buffer.getAllSamples ? pipeline.buffer.getAllSamples(86400000) : [];
+  const summary = retentionManager.applySweep(samples);
+  res.json({
+    success: true,
+    retainedCount: summary.retainedCount,
+    purgedRawCount: summary.purgedRawCount,
+    rollupsCreated: summary.rollupsCreated
+  });
 });
 
 const PORT = process.env.PORT || 4000;
