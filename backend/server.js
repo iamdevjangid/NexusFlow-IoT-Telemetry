@@ -30,6 +30,7 @@ const { ThresholdAdvisor } = require('./engine/thresholdAdvisor');
 const { WebhookDispatcher } = require('./engine/webhookDispatcher');
 const { DiagnosticsExporter } = require('./engine/diagnosticsExporter');
 const { RetentionPolicyManager } = require('./engine/retentionPolicyManager');
+const { ShadowTwinManager } = require('./engine/shadowTwinManager');
 
 const app = express();
 const server = http.createServer(app);
@@ -65,6 +66,7 @@ const healthScoreEngine = new HealthScoreEngine();
 const thresholdAdvisor = new ThresholdAdvisor();
 const webhookDispatcher = new WebhookDispatcher();
 const retentionManager = new RetentionPolicyManager();
+const shadowTwinManager = new ShadowTwinManager();
 auditTrail.record('ENGINE_INITIALIZED', 'system', { port: process.env.PORT || 4000 });
 
 // Map host gateway dependency topology for root-cause alert correlation
@@ -152,6 +154,7 @@ pipeline.on('telemetry', (event) => {
     predEngine.recordSample(event.deviceId, event.metric, event.value, event.timestamp);
     calibrationEngine.processReading(event.deviceId, event.metric, event.value, event.timestamp);
     thresholdAdvisor.recordSample(event.deviceId, event.metric, event.value);
+    shadowTwinManager.updateReported(event.deviceId, event.metric, event.value, event.timestamp);
   }
 });
 
@@ -838,6 +841,29 @@ app.post('/api/retention/sweep', (req, res) => {
     purgedRawCount: summary.purgedRawCount,
     rollupsCreated: summary.rollupsCreated
   });
+});
+
+// Digital Shadow Twin Desired vs Reported State Synchronization Endpoints
+app.get('/api/twins', (req, res) => {
+  res.json({ shadows: shadowTwinManager.listShadows() });
+});
+
+app.get('/api/twins/:deviceId', (req, res) => {
+  const shadow = shadowTwinManager.getShadow(req.params.deviceId);
+  if (!shadow) {
+    return res.status(404).json({ error: `Shadow twin for ${req.params.deviceId} not found` });
+  }
+  res.json(shadow);
+});
+
+app.post('/api/twins/:deviceId/desired', (req, res) => {
+  try {
+    const updated = shadowTwinManager.setDesiredState(req.params.deviceId, req.body);
+    auditTrail.record('SHADOW_DESIRED_UPDATED', 'operator', { deviceId: req.params.deviceId, version: updated.version });
+    res.json({ success: true, shadow: updated });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
 });
 
 const PORT = process.env.PORT || 4000;
