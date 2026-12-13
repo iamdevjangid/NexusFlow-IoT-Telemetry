@@ -31,6 +31,7 @@ const { WebhookDispatcher } = require('./engine/webhookDispatcher');
 const { DiagnosticsExporter } = require('./engine/diagnosticsExporter');
 const { RetentionPolicyManager } = require('./engine/retentionPolicyManager');
 const { ShadowTwinManager } = require('./engine/shadowTwinManager');
+const { CommandBus } = require('./engine/commandBus');
 
 const app = express();
 const server = http.createServer(app);
@@ -67,6 +68,7 @@ const thresholdAdvisor = new ThresholdAdvisor();
 const webhookDispatcher = new WebhookDispatcher();
 const retentionManager = new RetentionPolicyManager();
 const shadowTwinManager = new ShadowTwinManager();
+const commandBus = new CommandBus();
 auditTrail.record('ENGINE_INITIALIZED', 'system', { port: process.env.PORT || 4000 });
 
 // Map host gateway dependency topology for root-cause alert correlation
@@ -864,6 +866,35 @@ app.post('/api/twins/:deviceId/desired', (req, res) => {
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
+});
+
+// Bi-Directional Downlink Edge Actuator Command Bus Endpoints
+app.post('/api/commands/dispatch', (req, res) => {
+  try {
+    const cmd = commandBus.dispatch(req.body);
+    auditTrail.record('COMMAND_DISPATCHED', cmd.issuedBy, { commandId: cmd.commandId, deviceId: cmd.deviceId, action: cmd.action });
+    res.status(201).json({ success: true, command: cmd });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/commands/pending/:deviceId', (req, res) => {
+  res.json({ deviceId: req.params.deviceId, pending: commandBus.getPendingForDevice(req.params.deviceId) });
+});
+
+app.post('/api/commands/:commandId/ack', (req, res) => {
+  try {
+    const updated = commandBus.acknowledge(req.params.commandId, req.body);
+    res.json({ success: true, command: updated });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/commands/history', (req, res) => {
+  const limit = parseInt(req.query.limit, 10) || 50;
+  res.json({ commands: commandBus.getHistory(req.query.deviceId || null, limit) });
 });
 
 const PORT = process.env.PORT || 4000;
