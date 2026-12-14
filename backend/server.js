@@ -32,6 +32,7 @@ const { DiagnosticsExporter } = require('./engine/diagnosticsExporter');
 const { RetentionPolicyManager } = require('./engine/retentionPolicyManager');
 const { ShadowTwinManager } = require('./engine/shadowTwinManager');
 const { CommandBus } = require('./engine/commandBus');
+const { TelemetryQueryEngine } = require('./engine/telemetryQueryEngine');
 
 const app = express();
 const server = http.createServer(app);
@@ -895,6 +896,36 @@ app.post('/api/commands/:commandId/ack', (req, res) => {
 app.get('/api/commands/history', (req, res) => {
   const limit = parseInt(req.query.limit, 10) || 50;
   res.json({ commands: commandBus.getHistory(req.query.deviceId || null, limit) });
+});
+
+// Structured Time-Series Query & Cross-Filter Endpoints
+app.post('/api/telemetry/query', (req, res) => {
+  try {
+    const samples = pipeline.buffer.getAllSamples ? pipeline.buffer.getAllSamples(86400000) : [];
+    const result = TelemetryQueryEngine.execute(samples, req.body || {});
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/telemetry/query', (req, res) => {
+  try {
+    const samples = pipeline.buffer.getAllSamples ? pipeline.buffer.getAllSamples(86400000) : [];
+    const criteria = {
+      deviceId: req.query.deviceId || null,
+      metric: req.query.metric || null,
+      startTime: req.query.startTime ? Number(req.query.startTime) : null,
+      endTime: req.query.endTime ? Number(req.query.endTime) : null,
+      minValue: req.query.minValue !== undefined ? Number(req.query.minValue) : null,
+      maxValue: req.query.maxValue !== undefined ? Number(req.query.maxValue) : null,
+      sortOrder: req.query.sortOrder || 'desc',
+      limit: req.query.limit || 100
+    };
+    res.json(TelemetryQueryEngine.execute(samples, criteria));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
 });
 
 const PORT = process.env.PORT || 4000;
