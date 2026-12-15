@@ -33,6 +33,7 @@ const { RetentionPolicyManager } = require('./engine/retentionPolicyManager');
 const { ShadowTwinManager } = require('./engine/shadowTwinManager');
 const { CommandBus } = require('./engine/commandBus');
 const { TelemetryQueryEngine } = require('./engine/telemetryQueryEngine');
+const { FleetQuotaManager } = require('./engine/fleetQuotaManager');
 
 const app = express();
 const server = http.createServer(app);
@@ -70,6 +71,7 @@ const webhookDispatcher = new WebhookDispatcher();
 const retentionManager = new RetentionPolicyManager();
 const shadowTwinManager = new ShadowTwinManager();
 const commandBus = new CommandBus();
+const quotaManager = new FleetQuotaManager();
 auditTrail.record('ENGINE_INITIALIZED', 'system', { port: process.env.PORT || 4000 });
 
 // Map host gateway dependency topology for root-cause alert correlation
@@ -158,6 +160,7 @@ pipeline.on('telemetry', (event) => {
     calibrationEngine.processReading(event.deviceId, event.metric, event.value, event.timestamp);
     thresholdAdvisor.recordSample(event.deviceId, event.metric, event.value);
     shadowTwinManager.updateReported(event.deviceId, event.metric, event.value, event.timestamp);
+    quotaManager.consume(event.deviceId, 1, event.timestamp);
   }
 });
 
@@ -923,6 +926,30 @@ app.get('/api/telemetry/query', (req, res) => {
       limit: req.query.limit || 100
     };
     res.json(TelemetryQueryEngine.execute(samples, criteria));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Fleet Ingestion Quota & Burst Governor Endpoints
+app.get('/api/quotas', (req, res) => {
+  res.json(quotaManager.getSummary());
+});
+
+app.post('/api/quotas/evaluate', (req, res) => {
+  try {
+    const { deviceId, count = 1 } = req.body || {};
+    res.json(quotaManager.consume(deviceId, count));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/quotas/:deviceId', (req, res) => {
+  try {
+    const updated = quotaManager.setDeviceQuota(req.params.deviceId, req.body || {});
+    auditTrail.record('QUOTA_UPDATED', 'operator', { deviceId: req.params.deviceId, ...updated });
+    res.json({ success: true, deviceId: req.params.deviceId, quota: updated });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
