@@ -34,6 +34,7 @@ const { ShadowTwinManager } = require('./engine/shadowTwinManager');
 const { CommandBus } = require('./engine/commandBus');
 const { TelemetryQueryEngine } = require('./engine/telemetryQueryEngine');
 const { FleetQuotaManager } = require('./engine/fleetQuotaManager');
+const { SchemaEvolutionRegistry } = require('./engine/schemaEvolutionRegistry');
 
 const app = express();
 const server = http.createServer(app);
@@ -72,6 +73,12 @@ const retentionManager = new RetentionPolicyManager();
 const shadowTwinManager = new ShadowTwinManager();
 const commandBus = new CommandBus();
 const quotaManager = new FleetQuotaManager();
+const schemaRegistry = new SchemaEvolutionRegistry();
+schemaRegistry.registerSchema({ metric: 'vibration_rms', unit: 'mm/s', minVal: 0, maxVal: 100 });
+schemaRegistry.registerSchema({ metric: 'exhaust_temp', unit: '°C', minVal: -50, maxVal: 1500 });
+schemaRegistry.registerSchema({ metric: 'grid_frequency', unit: 'Hz', minVal: 45, maxVal: 65 });
+schemaRegistry.registerSchema({ metric: 'storage_temp', unit: '°C', minVal: -90, maxVal: 50 });
+schemaRegistry.registerSchema({ metric: 'host_cpu_utilization', unit: '%', minVal: 0, maxVal: 100 });
 auditTrail.record('ENGINE_INITIALIZED', 'system', { port: process.env.PORT || 4000 });
 
 // Map host gateway dependency topology for root-cause alert correlation
@@ -953,6 +960,25 @@ app.post('/api/quotas/:deviceId', (req, res) => {
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
+});
+
+// Versioned Telemetry Schema Evolution & Validation Endpoints
+app.get('/api/schemas', (req, res) => {
+  res.json({ schemas: schemaRegistry.listSchemas() });
+});
+
+app.post('/api/schemas/register', (req, res) => {
+  try {
+    const registered = schemaRegistry.registerSchema(req.body || {});
+    auditTrail.record('SCHEMA_REGISTERED', 'operator', { metric: registered.metric, version: registered.version });
+    res.status(201).json({ success: true, schema: registered });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/schemas/validate', (req, res) => {
+  res.json(schemaRegistry.validatePayload(req.body));
 });
 
 const PORT = process.env.PORT || 4000;
