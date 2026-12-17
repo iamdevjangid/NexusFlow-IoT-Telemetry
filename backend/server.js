@@ -35,6 +35,7 @@ const { CommandBus } = require('./engine/commandBus');
 const { TelemetryQueryEngine } = require('./engine/telemetryQueryEngine');
 const { FleetQuotaManager } = require('./engine/fleetQuotaManager');
 const { SchemaEvolutionRegistry } = require('./engine/schemaEvolutionRegistry');
+const { MetricCorrelator } = require('./engine/metricCorrelator');
 
 const app = express();
 const server = http.createServer(app);
@@ -979,6 +980,19 @@ app.post('/api/schemas/register', (req, res) => {
 
 app.post('/api/schemas/validate', (req, res) => {
   res.json(schemaRegistry.validatePayload(req.body));
+});
+
+// Cross-Metric Pearson Correlation Analytics Endpoint
+app.get('/api/analytics/correlate', (req, res) => {
+  const { deviceId, metricA, metricB, windowMs = '60000' } = req.query;
+  if (!deviceId || !metricA || !metricB) {
+    return res.status(400).json({ error: 'deviceId, metricA, and metricB query params are required' });
+  }
+  const win = parseInt(windowMs, 10) || 60000;
+  const seriesA = pipeline.buffer.getWindow(deviceId, metricA, win).map((s) => s.value);
+  const seriesB = pipeline.buffer.getWindow(deviceId, metricB, win).map((s) => s.value);
+  const result = MetricCorrelator.pearson(seriesA, seriesB);
+  res.json({ deviceId, metricA, metricB, ...result });
 });
 
 const PORT = process.env.PORT || 4000;
