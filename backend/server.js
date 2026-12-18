@@ -36,6 +36,7 @@ const { TelemetryQueryEngine } = require('./engine/telemetryQueryEngine');
 const { FleetQuotaManager } = require('./engine/fleetQuotaManager');
 const { SchemaEvolutionRegistry } = require('./engine/schemaEvolutionRegistry');
 const { MetricCorrelator } = require('./engine/metricCorrelator');
+const { TopologyMapper } = require('./engine/topologyMapper');
 
 const app = express();
 const server = http.createServer(app);
@@ -75,6 +76,11 @@ const shadowTwinManager = new ShadowTwinManager();
 const commandBus = new CommandBus();
 const quotaManager = new FleetQuotaManager();
 const schemaRegistry = new SchemaEvolutionRegistry();
+const topologyMapper = new TopologyMapper();
+topologyMapper.upsertNode('edge_gateway_host_pc', 'gateway', { host: os.hostname() });
+topologyMapper.linkNodes('edge_gateway_host_pc', 'turbofan_alpha', { latencyMs: 1.1, status: 'UP' });
+topologyMapper.linkNodes('edge_gateway_host_pc', 'inverter_beta', { latencyMs: 1.4, status: 'UP' });
+topologyMapper.linkNodes('edge_gateway_host_pc', 'cold_storage_gamma', { latencyMs: 1.9, status: 'UP' });
 schemaRegistry.registerSchema({ metric: 'vibration_rms', unit: 'mm/s', minVal: 0, maxVal: 100 });
 schemaRegistry.registerSchema({ metric: 'exhaust_temp', unit: '°C', minVal: -50, maxVal: 1500 });
 schemaRegistry.registerSchema({ metric: 'grid_frequency', unit: 'Hz', minVal: 45, maxVal: 65 });
@@ -993,6 +999,24 @@ app.get('/api/analytics/correlate', (req, res) => {
   const seriesB = pipeline.buffer.getWindow(deviceId, metricB, win).map((s) => s.value);
   const result = MetricCorrelator.pearson(seriesA, seriesB);
   res.json({ deviceId, metricA, metricB, ...result });
+});
+
+// Live Edge Mesh Topology Endpoints
+app.get('/api/topology', (req, res) => {
+  res.json({
+    ...topologyMapper.exportGraph(),
+    reachableFromGateway: topologyMapper.getReachableNodes('edge_gateway_host_pc')
+  });
+});
+
+app.post('/api/topology/link', (req, res) => {
+  try {
+    const { from, to, latencyMs, status } = req.body || {};
+    const edge = topologyMapper.linkNodes(from, to, { latencyMs, status });
+    res.status(201).json({ success: true, edge });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
 });
 
 const PORT = process.env.PORT || 4000;
