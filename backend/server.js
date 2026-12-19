@@ -37,6 +37,7 @@ const { FleetQuotaManager } = require('./engine/fleetQuotaManager');
 const { SchemaEvolutionRegistry } = require('./engine/schemaEvolutionRegistry');
 const { MetricCorrelator } = require('./engine/metricCorrelator');
 const { TopologyMapper } = require('./engine/topologyMapper');
+const { CanaryEvaluator } = require('./engine/canaryEvaluator');
 
 const app = express();
 const server = http.createServer(app);
@@ -77,6 +78,7 @@ const commandBus = new CommandBus();
 const quotaManager = new FleetQuotaManager();
 const schemaRegistry = new SchemaEvolutionRegistry();
 const topologyMapper = new TopologyMapper();
+const canaryEvaluator = new CanaryEvaluator();
 topologyMapper.upsertNode('edge_gateway_host_pc', 'gateway', { host: os.hostname() });
 topologyMapper.linkNodes('edge_gateway_host_pc', 'turbofan_alpha', { latencyMs: 1.1, status: 'UP' });
 topologyMapper.linkNodes('edge_gateway_host_pc', 'inverter_beta', { latencyMs: 1.4, status: 'UP' });
@@ -175,6 +177,7 @@ pipeline.on('telemetry', (event) => {
     thresholdAdvisor.recordSample(event.deviceId, event.metric, event.value);
     shadowTwinManager.updateReported(event.deviceId, event.metric, event.value, event.timestamp);
     quotaManager.consume(event.deviceId, 1, event.timestamp);
+    canaryEvaluator.evaluateShadow(event.metric, event.value, event.timestamp);
   }
 });
 
@@ -1017,6 +1020,29 @@ app.post('/api/topology/link', (req, res) => {
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
+});
+
+// Shadow/Canary Rule Policy Evaluation Endpoints
+app.get('/api/rules/canary', (req, res) => {
+  res.json({ canaries: canaryEvaluator.getSummary() });
+});
+
+app.post('/api/rules/canary', (req, res) => {
+  try {
+    const created = canaryEvaluator.registerCanary(req.body || {});
+    auditTrail.record('CANARY_RULE_REGISTERED', 'operator', { id: created.id, metric: created.metric });
+    res.status(201).json({ success: true, canary: created });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete('/api/rules/canary/:id', (req, res) => {
+  const removed = canaryEvaluator.removeCanary(req.params.id);
+  if (!removed) {
+    return res.status(404).json({ error: `Canary rule ${req.params.id} not found` });
+  }
+  res.json({ success: true, removedId: req.params.id });
 });
 
 const PORT = process.env.PORT || 4000;
