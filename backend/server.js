@@ -38,6 +38,7 @@ const { SchemaEvolutionRegistry } = require('./engine/schemaEvolutionRegistry');
 const { MetricCorrelator } = require('./engine/metricCorrelator');
 const { TopologyMapper } = require('./engine/topologyMapper');
 const { CanaryEvaluator } = require('./engine/canaryEvaluator');
+const { SnapshotCheckpointer } = require('./engine/snapshotCheckpointer');
 
 const app = express();
 const server = http.createServer(app);
@@ -79,6 +80,7 @@ const quotaManager = new FleetQuotaManager();
 const schemaRegistry = new SchemaEvolutionRegistry();
 const topologyMapper = new TopologyMapper();
 const canaryEvaluator = new CanaryEvaluator();
+const snapshotCheckpointer = new SnapshotCheckpointer();
 topologyMapper.upsertNode('edge_gateway_host_pc', 'gateway', { host: os.hostname() });
 topologyMapper.linkNodes('edge_gateway_host_pc', 'turbofan_alpha', { latencyMs: 1.1, status: 'UP' });
 topologyMapper.linkNodes('edge_gateway_host_pc', 'inverter_beta', { latencyMs: 1.4, status: 'UP' });
@@ -1043,6 +1045,23 @@ app.delete('/api/rules/canary/:id', (req, res) => {
     return res.status(404).json({ error: `Canary rule ${req.params.id} not found` });
   }
   res.json({ success: true, removedId: req.params.id });
+});
+
+// Pipeline State Checkpointer & Warm-Restart Verification Endpoints
+app.get('/api/system/checkpoints', (req, res) => {
+  res.json({ checkpoints: snapshotCheckpointer.listCheckpoints() });
+});
+
+app.post('/api/system/checkpoint', (req, res) => {
+  const label = (req.body && req.body.label) || 'operator_snapshot';
+  const meta = snapshotCheckpointer.createCheckpoint({ pipeline, label });
+  auditTrail.record('CHECKPOINT_CREATED', 'operator', { checkpointId: meta.checkpointId, checksum: meta.checksum });
+  res.status(201).json({ success: true, checkpoint: meta });
+});
+
+app.post('/api/system/checkpoint/verify', (req, res) => {
+  const { checkpointId } = req.body || {};
+  res.json(snapshotCheckpointer.verifyCheckpoint(checkpointId));
 });
 
 const PORT = process.env.PORT || 4000;
