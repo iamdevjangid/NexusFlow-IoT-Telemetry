@@ -39,6 +39,7 @@ const { MetricCorrelator } = require('./engine/metricCorrelator');
 const { TopologyMapper } = require('./engine/topologyMapper');
 const { CanaryEvaluator } = require('./engine/canaryEvaluator');
 const { SnapshotCheckpointer } = require('./engine/snapshotCheckpointer');
+const { RateSlopeDetector } = require('./engine/rateSlopeDetector');
 
 const app = express();
 const server = http.createServer(app);
@@ -81,6 +82,10 @@ const schemaRegistry = new SchemaEvolutionRegistry();
 const topologyMapper = new TopologyMapper();
 const canaryEvaluator = new CanaryEvaluator();
 const snapshotCheckpointer = new SnapshotCheckpointer();
+const slopeDetector = new RateSlopeDetector();
+slopeDetector.setSlopeLimit('vibration_rms', 12.0);
+slopeDetector.setSlopeLimit('exhaust_temp', 80.0);
+slopeDetector.setSlopeLimit('host_cpu_utilization', 45.0);
 topologyMapper.upsertNode('edge_gateway_host_pc', 'gateway', { host: os.hostname() });
 topologyMapper.linkNodes('edge_gateway_host_pc', 'turbofan_alpha', { latencyMs: 1.1, status: 'UP' });
 topologyMapper.linkNodes('edge_gateway_host_pc', 'inverter_beta', { latencyMs: 1.4, status: 'UP' });
@@ -180,6 +185,7 @@ pipeline.on('telemetry', (event) => {
     shadowTwinManager.updateReported(event.deviceId, event.metric, event.value, event.timestamp);
     quotaManager.consume(event.deviceId, 1, event.timestamp);
     canaryEvaluator.evaluateShadow(event.metric, event.value, event.timestamp);
+    slopeDetector.evaluate(event.deviceId, event.metric, event.value, event.timestamp);
   }
 });
 
@@ -1062,6 +1068,20 @@ app.post('/api/system/checkpoint', (req, res) => {
 app.post('/api/system/checkpoint/verify', (req, res) => {
   const { checkpointId } = req.body || {};
   res.json(snapshotCheckpointer.verifyCheckpoint(checkpointId));
+});
+
+// Rate-of-Change (dV/dt) Derivative Ramp Detection Endpoints
+app.get('/api/analytics/slope/:deviceId/:metric', (req, res) => {
+  const slope = slopeDetector.getLatestSlope(req.params.deviceId, req.params.metric);
+  if (!slope) {
+    return res.status(404).json({ error: `No slope baseline for ${req.params.deviceId}::${req.params.metric}` });
+  }
+  res.json(slope);
+});
+
+app.get('/api/analytics/slope-alerts', (req, res) => {
+  const limit = parseInt(req.query.limit, 10) || 30;
+  res.json({ slopeAlerts: slopeDetector.getSlopeAlerts(limit) });
 });
 
 const PORT = process.env.PORT || 4000;
