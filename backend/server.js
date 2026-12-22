@@ -40,6 +40,7 @@ const { TopologyMapper } = require('./engine/topologyMapper');
 const { CanaryEvaluator } = require('./engine/canaryEvaluator');
 const { SnapshotCheckpointer } = require('./engine/snapshotCheckpointer');
 const { RateSlopeDetector } = require('./engine/rateSlopeDetector');
+const { DiagnosticPlaybookEngine } = require('./engine/diagnosticPlaybookEngine');
 
 const app = express();
 const server = http.createServer(app);
@@ -86,6 +87,67 @@ const slopeDetector = new RateSlopeDetector();
 slopeDetector.setSlopeLimit('vibration_rms', 12.0);
 slopeDetector.setSlopeLimit('exhaust_temp', 80.0);
 slopeDetector.setSlopeLimit('host_cpu_utilization', 45.0);
+const playbookEngine = new DiagnosticPlaybookEngine();
+playbookEngine.registerPlaybook({
+  ruleId: 'rule_turbofan_vibration',
+  title: 'Turbofan Bearing Resonance Mitigation',
+  priority: 'CRITICAL',
+  estimatedMttrMinutes: 20,
+  recommendedCommand: 'REDUCE_TURBOFAN_THRUST',
+  steps: [
+    'Verify vibration_rms Kalman baseline and check rate-of-change alerts',
+    'Issue REDUCE_TURBOFAN_THRUST via bidirectional CommandBus',
+    'Log maintenance inspection ticket if vibration stays above 15 mm/s'
+  ]
+});
+playbookEngine.registerPlaybook({
+  ruleId: 'rule_turbofan_egt_overheat',
+  title: 'Exhaust Gas Temperature Thermal Recovery',
+  priority: 'CRITICAL',
+  estimatedMttrMinutes: 15,
+  recommendedCommand: 'ENGAGE_COOLING_BYPASS',
+  steps: [
+    'Cross-check exhaust_temp against fuel flow and ambient intake metrics',
+    'Engage secondary cooling bypass loop immediately',
+    'Throttle load below 75% until EGT drops below 820 C'
+  ]
+});
+playbookEngine.registerPlaybook({
+  ruleId: 'rule_host_cpu_pressure',
+  title: 'Edge Gateway CPU Saturation Triage',
+  priority: 'HIGH',
+  estimatedMttrMinutes: 10,
+  recommendedCommand: 'ENABLE_STREAM_BACKPRESSURE',
+  steps: [
+    'Inspect host_cpu_utilization per-core distribution and Node RSS',
+    'Activate circuit-breaker throttling or raise telemetry downsample interval',
+    'Verify adaptive ingestion queue recovers below 80% utilization'
+  ]
+});
+playbookEngine.registerPlaybook({
+  ruleId: 'rule_cold_chain_thaw',
+  title: 'Cryogenic Storage Thermal Excursion Response',
+  priority: 'HIGH',
+  estimatedMttrMinutes: 12,
+  recommendedCommand: 'BOOST_COMPRESSOR_CYCLE',
+  steps: [
+    'Confirm chamber door seal sensor and secondary thermistor agreement',
+    'Trigger emergency compressor boost via CommandBus',
+    'Export chain-of-custody audit log for compliance verification'
+  ]
+});
+playbookEngine.registerPlaybook({
+  ruleId: 'rule_solar_frequency_deviation',
+  title: 'Microgrid Frequency Stabilization Runbook',
+  priority: 'HIGH',
+  estimatedMttrMinutes: 8,
+  recommendedCommand: 'ISOLATE_INVERTER_FEEDER',
+  steps: [
+    'Inspect 50Hz grid frequency drift and phase angle variance',
+    'Engage battery storage droop control or shed non-critical load',
+    'Verify frequency returns within 49.8 - 50.2 Hz band'
+  ]
+});
 topologyMapper.upsertNode('edge_gateway_host_pc', 'gateway', { host: os.hostname() });
 topologyMapper.linkNodes('edge_gateway_host_pc', 'turbofan_alpha', { latencyMs: 1.1, status: 'UP' });
 topologyMapper.linkNodes('edge_gateway_host_pc', 'inverter_beta', { latencyMs: 1.4, status: 'UP' });
@@ -1082,6 +1144,27 @@ app.get('/api/analytics/slope/:deviceId/:metric', (req, res) => {
 app.get('/api/analytics/slope-alerts', (req, res) => {
   const limit = parseInt(req.query.limit, 10) || 30;
   res.json({ slopeAlerts: slopeDetector.getSlopeAlerts(limit) });
+});
+
+app.get('/api/playbooks', (req, res) => {
+  res.json({ playbooks: playbookEngine.listPlaybooks() });
+});
+
+app.post('/api/playbooks', (req, res) => {
+  try {
+    const playbook = playbookEngine.registerPlaybook(req.body);
+    auditTrail.record('playbook_registered', 'operator', {
+      ruleId: playbook.ruleId,
+      priority: playbook.priority
+    });
+    res.status(201).json({ playbook });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/playbooks/recommend/:ruleId', (req, res) => {
+  res.json(playbookEngine.recommendForRule(req.params.ruleId, req.query));
 });
 
 const PORT = process.env.PORT || 4000;
