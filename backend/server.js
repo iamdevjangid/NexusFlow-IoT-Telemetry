@@ -41,6 +41,7 @@ const { CanaryEvaluator } = require('./engine/canaryEvaluator');
 const { SnapshotCheckpointer } = require('./engine/snapshotCheckpointer');
 const { RateSlopeDetector } = require('./engine/rateSlopeDetector');
 const { DiagnosticPlaybookEngine } = require('./engine/diagnosticPlaybookEngine');
+const { AlertEscalationEngine } = require('./engine/alertEscalationEngine');
 
 const app = express();
 const server = http.createServer(app);
@@ -84,6 +85,7 @@ const topologyMapper = new TopologyMapper();
 const canaryEvaluator = new CanaryEvaluator();
 const snapshotCheckpointer = new SnapshotCheckpointer();
 const slopeDetector = new RateSlopeDetector();
+const escalationEngine = new AlertEscalationEngine();
 slopeDetector.setSlopeLimit('vibration_rms', 12.0);
 slopeDetector.setSlopeLimit('exhaust_temp', 80.0);
 slopeDetector.setSlopeLimit('host_cpu_utilization', 45.0);
@@ -256,6 +258,7 @@ pipeline.on('alert', (alert) => {
   const suppression = maintenanceScheduler.evaluateSuppression(alert);
   if (!suppression.suppressed) {
     incidentCorrelator.ingestAlert(alert);
+    escalationEngine.trackAlert(alert);
     auditTrail.record('ALERT_TRIGGERED', alert.deviceId, { ruleId: alert.ruleId, severity: alert.severity });
     healthScoreEngine.recordAlertPenalty(alert.deviceId, alert.severity);
     webhookDispatcher.dispatchAlert(alert).catch(() => {});
@@ -265,6 +268,9 @@ pipeline.on('alert', (alert) => {
 pipeline.on('recovery', (event) => {
   if (event && event.deviceId) {
     healthScoreEngine.recordRecovery(event.deviceId);
+    if (event.ruleId) {
+      escalationEngine.resolveByDeviceRule(event.deviceId, event.ruleId);
+    }
   }
 });
 
@@ -1165,6 +1171,30 @@ app.post('/api/playbooks', (req, res) => {
 
 app.get('/api/playbooks/recommend/:ruleId', (req, res) => {
   res.json(playbookEngine.recommendForRule(req.params.ruleId, req.query));
+});
+
+app.get('/api/escalations', (req, res) => {
+  res.json(escalationEngine.getSummary(req.query.status || null));
+});
+
+app.post('/api/escalations/evaluate', (req, res) => {
+  const result = escalationEngine.evaluateEscalations();
+  res.json(result);
+});
+
+app.post('/api/escalations/:alertId/ack', (req, res) => {
+  try {
+    const { operatorId, note } = req.body || {};
+    const incident = escalationEngine.acknowledgeAlert(req.params.alertId, operatorId, note);
+    auditTrail.record('ALERT_ACKNOWLEDGED', operatorId || 'operator', {
+      alertId: incident.alertId,
+      tier: incident.currentTier
+    });
+    res.json({ success: true, incident });
+  } catch (err) {
+    const status = /not found/i.test(err.message) ? 404 : 400;
+    res.status(status).json({ error: err.message });
+  }
 });
 
 const PORT = process.env.PORT || 4000;
