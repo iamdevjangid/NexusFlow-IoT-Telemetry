@@ -42,6 +42,7 @@ const { SnapshotCheckpointer } = require('./engine/snapshotCheckpointer');
 const { RateSlopeDetector } = require('./engine/rateSlopeDetector');
 const { DiagnosticPlaybookEngine } = require('./engine/diagnosticPlaybookEngine');
 const { AlertEscalationEngine } = require('./engine/alertEscalationEngine');
+const { RuleBacktestEngine } = require('./engine/ruleBacktestEngine');
 
 const app = express();
 const server = http.createServer(app);
@@ -86,6 +87,7 @@ const canaryEvaluator = new CanaryEvaluator();
 const snapshotCheckpointer = new SnapshotCheckpointer();
 const slopeDetector = new RateSlopeDetector();
 const escalationEngine = new AlertEscalationEngine();
+const backtestEngine = new RuleBacktestEngine();
 slopeDetector.setSlopeLimit('vibration_rms', 12.0);
 slopeDetector.setSlopeLimit('exhaust_temp', 80.0);
 slopeDetector.setSlopeLimit('host_cpu_utilization', 45.0);
@@ -1194,6 +1196,39 @@ app.post('/api/escalations/:alertId/ack', (req, res) => {
   } catch (err) {
     const status = /not found/i.test(err.message) ? 404 : 400;
     res.status(status).json({ error: err.message });
+  }
+});
+
+app.post('/api/rules/backtest', (req, res) => {
+  try {
+    const { rule, samples, deviceId, metric } = req.body || {};
+    const dataset = Array.isArray(samples) && samples.length > 0
+      ? samples
+      : RuleBacktestEngine.extractBufferedSamples(pipeline.buffer, { deviceId, metric });
+    const backtest = backtestEngine.runBacktest(rule, dataset);
+    auditTrail.record('RULE_BACKTEST_EXECUTED', 'operator', {
+      ruleId: backtest.ruleId,
+      samplesEvaluated: backtest.samplesEvaluated,
+      triggeredCount: backtest.triggeredCount
+    });
+    res.json({ backtest });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/rules/backtest/compare', (req, res) => {
+  try {
+    const { rules, samples, deviceId, metric } = req.body || {};
+    const dataset = Array.isArray(samples) && samples.length > 0
+      ? samples
+      : RuleBacktestEngine.extractBufferedSamples(pipeline.buffer, { deviceId, metric });
+    if (dataset.length === 0) {
+      return res.status(400).json({ error: 'No telemetry samples available for comparison' });
+    }
+    res.json({ comparison: backtestEngine.compareCandidates(rules, dataset) });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
   }
 });
 
