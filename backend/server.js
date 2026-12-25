@@ -43,6 +43,7 @@ const { RateSlopeDetector } = require('./engine/rateSlopeDetector');
 const { DiagnosticPlaybookEngine } = require('./engine/diagnosticPlaybookEngine');
 const { AlertEscalationEngine } = require('./engine/alertEscalationEngine');
 const { RuleBacktestEngine } = require('./engine/ruleBacktestEngine');
+const { ShiftHandoverEngine } = require('./engine/shiftHandoverEngine');
 
 const app = express();
 const server = http.createServer(app);
@@ -88,6 +89,7 @@ const snapshotCheckpointer = new SnapshotCheckpointer();
 const slopeDetector = new RateSlopeDetector();
 const escalationEngine = new AlertEscalationEngine();
 const backtestEngine = new RuleBacktestEngine();
+const handoverEngine = new ShiftHandoverEngine();
 slopeDetector.setSlopeLimit('vibration_rms', 12.0);
 slopeDetector.setSlopeLimit('exhaust_temp', 80.0);
 slopeDetector.setSlopeLimit('host_cpu_utilization', 45.0);
@@ -1227,6 +1229,36 @@ app.post('/api/rules/backtest/compare', (req, res) => {
       return res.status(400).json({ error: 'No telemetry samples available for comparison' });
     }
     res.json({ comparison: backtestEngine.compareCandidates(rules, dataset) });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/system/shift-handover', (req, res) => {
+  const limit = parseInt(req.query.limit, 10) || 10;
+  res.json({ handovers: handoverEngine.listReports(limit) });
+});
+
+app.post('/api/system/shift-handover', (req, res) => {
+  try {
+    const { outgoingOperator, incomingOperator, notes } = req.body || {};
+    const report = handoverEngine.generateReport({
+      pipeline,
+      escalationEngine,
+      healthScoreEngine,
+      slaTracker,
+      circuitBreaker,
+      dlq,
+      playbookEngine,
+      outgoingOperator,
+      incomingOperator,
+      notes
+    });
+    auditTrail.record('SHIFT_HANDOVER_GENERATED', outgoingOperator || 'operator', {
+      handoverId: report.handoverId,
+      activeIncidentsCount: report.activeIncidentsCount
+    });
+    res.status(201).json({ report });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
