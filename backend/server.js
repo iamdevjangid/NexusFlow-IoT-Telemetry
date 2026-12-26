@@ -44,6 +44,7 @@ const { DiagnosticPlaybookEngine } = require('./engine/diagnosticPlaybookEngine'
 const { AlertEscalationEngine } = require('./engine/alertEscalationEngine');
 const { RuleBacktestEngine } = require('./engine/ruleBacktestEngine');
 const { ShiftHandoverEngine } = require('./engine/shiftHandoverEngine');
+const { SensorFailoverManager } = require('./engine/sensorFailoverManager');
 
 const app = express();
 const server = http.createServer(app);
@@ -90,6 +91,21 @@ const slopeDetector = new RateSlopeDetector();
 const escalationEngine = new AlertEscalationEngine();
 const backtestEngine = new RuleBacktestEngine();
 const handoverEngine = new ShiftHandoverEngine();
+const failoverManager = new SensorFailoverManager();
+failoverManager.registerPair({
+  groupId: 'turbofan_vibration_pair',
+  primaryDeviceId: 'turbofan_1',
+  backupDeviceId: 'turbofan_1_redundant',
+  metric: 'vibration_rms',
+  staleTimeoutMs: 15000
+});
+failoverManager.registerPair({
+  groupId: 'solar_frequency_pair',
+  primaryDeviceId: 'solar_inv_1',
+  backupDeviceId: 'solar_inv_redundant',
+  metric: 'frequency',
+  staleTimeoutMs: 15000
+});
 slopeDetector.setSlopeLimit('vibration_rms', 12.0);
 slopeDetector.setSlopeLimit('exhaust_temp', 80.0);
 slopeDetector.setSlopeLimit('host_cpu_utilization', 45.0);
@@ -254,6 +270,7 @@ pipeline.on('telemetry', (event) => {
     quotaManager.consume(event.deviceId, 1, event.timestamp);
     canaryEvaluator.evaluateShadow(event.metric, event.value, event.timestamp);
     slopeDetector.evaluate(event.deviceId, event.metric, event.value, event.timestamp);
+    failoverManager.recordReading(event.deviceId, event.metric, event.value, event.timestamp);
   }
 });
 
@@ -1261,6 +1278,37 @@ app.post('/api/system/shift-handover', (req, res) => {
     res.status(201).json({ report });
   } catch (err) {
     res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/failover', (req, res) => {
+  res.json(failoverManager.getStatus());
+});
+
+app.post('/api/failover/pairs', (req, res) => {
+  try {
+    const pair = failoverManager.registerPair(req.body);
+    auditTrail.record('FAILOVER_PAIR_REGISTERED', 'operator', {
+      groupId: pair.groupId,
+      metric: pair.metric
+    });
+    res.status(201).json({ pair });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/failover/evaluate', (req, res) => {
+  res.json(failoverManager.evaluateFailover());
+});
+
+app.post('/api/failover/:groupId/restore', (req, res) => {
+  try {
+    const pair = failoverManager.restorePrimary(req.params.groupId);
+    auditTrail.record('FAILOVER_PRIMARY_RESTORED', 'operator', { groupId: pair.groupId });
+    res.json({ success: true, pair });
+  } catch (err) {
+    res.status(404).json({ error: err.message });
   }
 });
 
