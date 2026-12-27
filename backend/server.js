@@ -45,6 +45,7 @@ const { AlertEscalationEngine } = require('./engine/alertEscalationEngine');
 const { RuleBacktestEngine } = require('./engine/ruleBacktestEngine');
 const { ShiftHandoverEngine } = require('./engine/shiftHandoverEngine');
 const { SensorFailoverManager } = require('./engine/sensorFailoverManager');
+const { EnergyEfficiencyProfiler } = require('./engine/energyEfficiencyProfiler');
 
 const app = express();
 const server = http.createServer(app);
@@ -92,6 +93,21 @@ const escalationEngine = new AlertEscalationEngine();
 const backtestEngine = new RuleBacktestEngine();
 const handoverEngine = new ShiftHandoverEngine();
 const failoverManager = new SensorFailoverManager();
+const efficiencyProfiler = new EnergyEfficiencyProfiler();
+efficiencyProfiler.registerProfile({
+  deviceId: 'solar_inv_1',
+  baselineEfficiencyPct: 95,
+  maxDegradationPct: 7,
+  inputUnit: 'kW_DC',
+  outputUnit: 'kW_AC'
+});
+efficiencyProfiler.registerProfile({
+  deviceId: 'turbofan_1',
+  baselineEfficiencyPct: 86,
+  maxDegradationPct: 10,
+  inputUnit: 'MW_FUEL',
+  outputUnit: 'MW_THRUST'
+});
 failoverManager.registerPair({
   groupId: 'turbofan_vibration_pair',
   primaryDeviceId: 'turbofan_1',
@@ -1309,6 +1325,25 @@ app.post('/api/failover/:groupId/restore', (req, res) => {
     res.json({ success: true, pair });
   } catch (err) {
     res.status(404).json({ error: err.message });
+  }
+});
+
+app.get('/api/analytics/efficiency', (req, res) => {
+  res.json(efficiencyProfiler.getFleetEfficiencyReport());
+});
+
+app.post('/api/analytics/efficiency/sample', (req, res) => {
+  try {
+    const sample = efficiencyProfiler.recordSample(req.body || {});
+    if (sample.degraded) {
+      auditTrail.record('EFFICIENCY_DEGRADED', sample.deviceId, {
+        efficiencyPct: sample.efficiencyPct,
+        wastePct: sample.wastePct
+      });
+    }
+    res.status(201).json({ sample });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
   }
 });
 
