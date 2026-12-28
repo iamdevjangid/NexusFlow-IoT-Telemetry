@@ -46,6 +46,7 @@ const { RuleBacktestEngine } = require('./engine/ruleBacktestEngine');
 const { ShiftHandoverEngine } = require('./engine/shiftHandoverEngine');
 const { SensorFailoverManager } = require('./engine/sensorFailoverManager');
 const { EnergyEfficiencyProfiler } = require('./engine/energyEfficiencyProfiler');
+const { RuleDependencyGraph } = require('./engine/ruleDependencyGraph');
 
 const app = express();
 const server = http.createServer(app);
@@ -94,6 +95,8 @@ const backtestEngine = new RuleBacktestEngine();
 const handoverEngine = new ShiftHandoverEngine();
 const failoverManager = new SensorFailoverManager();
 const efficiencyProfiler = new EnergyEfficiencyProfiler();
+const ruleDependencyGraph = new RuleDependencyGraph();
+ruleDependencyGraph.addDependency('rule_turbofan_egt_overheat', 'rule_turbofan_vibration');
 efficiencyProfiler.registerProfile({
   deviceId: 'solar_inv_1',
   baselineEfficiencyPct: 95,
@@ -1342,6 +1345,21 @@ app.post('/api/analytics/efficiency/sample', (req, res) => {
       });
     }
     res.status(201).json({ sample });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/rules/dependencies', (req, res) => {
+  res.json(ruleDependencyGraph.analyzeRules(pipeline.getRules()));
+});
+
+app.post('/api/rules/dependencies', (req, res) => {
+  try {
+    const { parentRuleId, childRuleId } = req.body || {};
+    const edge = ruleDependencyGraph.addDependency(parentRuleId, childRuleId);
+    auditTrail.record('RULE_DEPENDENCY_ADDED', 'operator', edge);
+    res.status(201).json({ success: true, edge });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
